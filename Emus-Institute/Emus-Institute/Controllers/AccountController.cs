@@ -24,8 +24,18 @@ namespace e_college.Controllers
         private readonly IDropDownHelper _dropdownHelper;
         private readonly IPaymentHelper _paymentHelper;
         private readonly IPaystackHelper _paystackHelper;
+        private readonly IEmailService _emailService;
 
-        public AccountController(AppDbContext context, SignInManager<ApplicationUser> signInManager, UserManager<ApplicationUser> userManager, IUserHelper userHelper, IGeneralConfiguration generalConfiguration, IDropDownHelper dropdownHelper, IPaymentHelper paymentHelper, IPaystackHelper paystackHelper)
+        public AccountController(
+            AppDbContext context,
+            SignInManager<ApplicationUser> signInManager,
+            UserManager<ApplicationUser> userManager,
+            IUserHelper userHelper,
+            IGeneralConfiguration generalConfiguration,
+            IDropDownHelper dropdownHelper,
+            IPaymentHelper paymentHelper,
+            IPaystackHelper paystackHelper,
+            IEmailService emailService)
         {
             _signInManager = signInManager;
             _context = context;
@@ -35,6 +45,7 @@ namespace e_college.Controllers
             _dropdownHelper = dropdownHelper;
             _paymentHelper = paymentHelper;
             _paystackHelper = paystackHelper;
+            _emailService = emailService;
         }
         [HttpGet]
         public IActionResult StudentRegistration()
@@ -648,6 +659,162 @@ namespace e_college.Controllers
             {
                 throw exp;
             }
+        }
+
+        [HttpGet]
+        public IActionResult ForgotPassword()
+        {
+            return View();
+        }
+
+        [HttpPost]
+        public async Task<JsonResult> ForgotPassword(string email)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(email))
+                {
+                    return Json(new { isError = true, msg = "Please enter your registered email address." });
+                }
+
+                var filterSpace = email.Trim().Replace(" ", "");
+                var user = await _userHelper.FindByEmailAsync(filterSpace).ConfigureAwait(false);
+                if (user == null || user.Deactivated)
+                {
+                    return Json(new { isError = true, msg = "Email is not found. Please use the email you registered with." });
+                }
+
+                var token = await _userManager.GeneratePasswordResetTokenAsync(user).ConfigureAwait(false);
+                var callbackUrl =
+                    $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}" +
+                    $"/Account/ResetPassword?userId={Uri.EscapeDataString(user.Id)}&token={Uri.EscapeDataString(token)}";
+
+                string subject = "Reset Your Emus Institute Password";
+                string message =
+                    $"Hello <b>{user.FirstName} {user.LastName}</b>,<br/><br/>" +
+                    "We received a request to reset your password.<br/><br/>" +
+                    "Click the button below to create a new password. This link can only be used once.<br/><br/>" +
+                    $"<a href='{callbackUrl}' target='_blank'>" +
+                    "<button style='color:white; background-color:#06BBCC; padding:12px; border:1px solid #06BBCC;'>Reset Password</button>" +
+                    "</a><br/><br/>" +
+                    "If you did not request this, you can ignore this email.<br/><br/>" +
+                    "Warm regards,<br/>Emus Institute Team";
+
+                _emailService.SendEmail(user.Email!, subject, message);
+
+                return Json(new
+                {
+                    isError = false,
+                    msg = "A password reset link has been sent to your email. Please check your inbox and follow the instructions."
+                });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { isError = true, msg = ex.Message });
+            }
+        }
+
+        [HttpGet]
+        public async Task<IActionResult> ResetPassword(string userId, string token)
+        {
+            if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(token))
+            {
+                ViewBag.Error = "This password reset link is invalid or incomplete.";
+                return View(new ResetPasswordViewModel());
+            }
+
+            var user = await _userManager.FindByIdAsync(userId).ConfigureAwait(false);
+            if (user == null || user.Deactivated)
+            {
+                ViewBag.Error = "This password reset link is invalid or the account was not found.";
+                return View(new ResetPasswordViewModel());
+            }
+
+            return View(new ResetPasswordViewModel
+            {
+                UserId = userId,
+                Email = user.Email ?? string.Empty,
+                Token = token
+            });
+        }
+
+        [HttpPost]
+        public async Task<JsonResult> ResetPassword(string userId, string token, string password, string confirmPassword)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(token))
+                {
+                    return Json(new { isError = true, msg = "This password reset link is invalid." });
+                }
+
+                if (string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(confirmPassword))
+                {
+                    return Json(new { isError = true, msg = "Please enter and confirm your new password." });
+                }
+
+                if (password != confirmPassword)
+                {
+                    return Json(new { isError = true, msg = "Password and Confirm password do not match." });
+                }
+
+                if (password.Length < 8)
+                {
+                    return Json(new { isError = true, msg = "Password must be from 8 characters." });
+                }
+
+                var user = await _userManager.FindByIdAsync(userId).ConfigureAwait(false);
+                if (user == null || user.Deactivated)
+                {
+                    return Json(new { isError = true, msg = "Email is not found. Please use the email you registered with." });
+                }
+
+                var result = await _userManager.ResetPasswordAsync(user, token, password).ConfigureAwait(false);
+                if (!result.Succeeded)
+                {
+                    var errorMsg = result.Errors.FirstOrDefault()?.Description
+                        ?? "Unable to reset password. The link may have expired. Please request a new one.";
+                    return Json(new { isError = true, msg = errorMsg });
+                }
+
+                user.Password = password;
+                user.DateModified = DateTime.Now;
+                await _userManager.UpdateAsync(user).ConfigureAwait(false);
+
+                SendPasswordChangedConfirmationEmail(user);
+
+                return Json(new
+                {
+                    isError = false,
+                    msg = "Your password has been changed successfully. You can now log in with your new password."
+                });
+            }
+            catch (Exception ex)
+            {
+                return Json(new { isError = true, msg = ex.Message });
+            }
+        }
+
+        private void SendPasswordChangedConfirmationEmail(ApplicationUser user)
+        {
+            if (string.IsNullOrWhiteSpace(user.Email))
+            {
+                return;
+            }
+
+            var loginUrl = $"{HttpContext.Request.Scheme}://{HttpContext.Request.Host}/Account/Login";
+            string subject = "Password Changed Successfully";
+            string message =
+                $"Hello <b>{user.FirstName} {user.LastName}</b>,<br/><br/>" +
+                "Your Emus Institute account password was changed successfully.<br/><br/>" +
+                "If you made this change, you can log in with your new password using the button below.<br/><br/>" +
+                $"<a href='{loginUrl}' target='_blank'>" +
+                "<button style='color:white; background-color:#06BBCC; padding:12px; border:1px solid #06BBCC;'>Login</button>" +
+                "</a><br/><br/>" +
+                "If you did not change your password, please contact support immediately or use Forgot Password again.<br/><br/>" +
+                "Warm regards,<br/>Emus Institute Team";
+
+            _emailService.SendEmail(user.Email, subject, message);
         }
     }
 }

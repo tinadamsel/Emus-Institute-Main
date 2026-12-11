@@ -683,6 +683,85 @@ function login() {
     });
 }
 
+function submitForgotPassword() {
+    var defaultBtnValue = $('#forgot_submit_btn').html();
+    $('#forgot_submit_btn').html("Please wait...");
+    $('#forgot_submit_btn').attr("disabled", true);
+
+    var email = $('#forgot_email').val();
+    if (!email) {
+        $('#forgot_submit_btn').html(defaultBtnValue);
+        $('#forgot_submit_btn').attr("disabled", false);
+        errorAlert("Please enter your registered email address.");
+        return;
+    }
+
+    $.ajax({
+        type: 'POST',
+        url: '/Account/ForgotPassword',
+        dataType: 'json',
+        data: { email: email },
+        success: function (result) {
+            if (!result.isError) {
+                successAlertWithRedirect(result.msg, '/Account/Login');
+            } else {
+                $('#forgot_submit_btn').html(defaultBtnValue);
+                $('#forgot_submit_btn').attr("disabled", false);
+                errorAlert(result.msg);
+            }
+        },
+        error: function () {
+            $('#forgot_submit_btn').html(defaultBtnValue);
+            $('#forgot_submit_btn').attr("disabled", false);
+            errorAlert("Unable to send reset link. Please try again.");
+        }
+    });
+}
+
+function submitResetPassword() {
+    var defaultBtnValue = $('#reset_submit_btn').html();
+    $('#reset_submit_btn').html("Please wait...");
+    $('#reset_submit_btn').attr("disabled", true);
+
+    var userId = $('#reset_userId').val();
+    var token = $('#reset_token').val();
+    var password = $('#reset_password').val();
+    var confirmPassword = $('#reset_confirmPassword').val();
+
+    if (!password || !confirmPassword) {
+        $('#reset_submit_btn').html(defaultBtnValue);
+        $('#reset_submit_btn').attr("disabled", false);
+        errorAlert("Please enter and confirm your new password.");
+        return;
+    }
+
+    $.ajax({
+        type: 'POST',
+        url: '/Account/ResetPassword',
+        dataType: 'json',
+        data: {
+            userId: userId,
+            token: token,
+            password: password,
+            confirmPassword: confirmPassword
+        },
+        success: function (result) {
+            if (!result.isError) {
+                successAlertWithRedirect(result.msg, '/Account/Login');
+            } else {
+                $('#reset_submit_btn').html(defaultBtnValue);
+                $('#reset_submit_btn').attr("disabled", false);
+                errorAlert(result.msg);
+            }
+        },
+        error: function () {
+            $('#reset_submit_btn').html(defaultBtnValue);
+            $('#reset_submit_btn').attr("disabled", false);
+            errorAlert("Unable to change password. Please try again.");
+        }
+    });
+}
+
 function toggleScholarshipAmount(prefix) {
     var isChecked = $('#' + prefix + '_IsUnderScholarship').is(':checked');
     $('#' + prefix + '_scholarship_amount_wrap').toggle(isChecked);
